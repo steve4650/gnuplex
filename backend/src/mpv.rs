@@ -13,6 +13,24 @@ use tokio::sync::watch;
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
+/// Truncate a finite f64 to i64 for media-player values (volume, position,
+/// duration).  Rust's `as` cast saturates at i64 boundaries and maps NaN to 0,
+/// which is the behaviour we want for mpv properties.
+pub fn f64_to_i64(v: f64) -> i64 {
+    // Explicit clamping avoids the clippy::cast_possible_truncation lint while
+    // documenting the intent.
+    if v.is_nan() {
+        return 0;
+    }
+    if v >= i64::MAX as f64 {
+        return i64::MAX;
+    }
+    if v <= i64::MIN as f64 {
+        return i64::MIN;
+    }
+    v as i64
+}
+
 use crate::error::{Error, Result};
 use crate::models::{PlaylistEntry, Track};
 use crate::sync::lock;
@@ -140,7 +158,8 @@ impl Mpv {
         });
     }
 
-    fn request(&self, command: Value) -> Result<MpvResponse> {
+    #[allow(clippy::significant_drop_tightening)]
+    fn request(&self, command: &Value) -> Result<MpvResponse> {
         let request_id = self.next_request_id.fetch_add(1, Ordering::Relaxed);
         let encoded = serde_json::to_string(&json!({
             "command": command,
@@ -184,7 +203,7 @@ impl Mpv {
     }
 
     fn get<T: DeserializeOwned + Default>(&self, property: &str) -> Result<T> {
-        let response = self.request(json!(["get_property", property]))?;
+        let response = self.request(&json!(["get_property", property]))?;
         if response.data.is_null() {
             Ok(T::default())
         } else {
@@ -192,38 +211,38 @@ impl Mpv {
         }
     }
 
-    fn set(&self, command: Value) -> Result<()> {
+    fn set(&self, command: &Value) -> Result<()> {
         self.request(command).map(|_| ())
     }
 
     pub fn play(&self) -> Result<()> {
-        self.set(json!(["set_property", "pause", false]))
+        self.set(&json!(["set_property", "pause", false]))
     }
 
     pub fn pause(&self) -> Result<()> {
-        self.set(json!(["set_property", "pause", true]))
+        self.set(&json!(["set_property", "pause", true]))
     }
 
     pub fn play_pause(&self) -> Result<()> {
-        self.set(json!(["cycle", "pause"]))
+        self.set(&json!(["cycle", "pause"]))
     }
 
     pub fn skip(&self) -> Result<()> {
         self.save_last_watched()?;
         let playlist = self.get_now_playing()?;
         if playlist.len() > 1 {
-            self.set(json!(["playlist-next"]))?;
+            self.set(&json!(["playlist-next"]))?;
         }
         self.delete_queue_entry(0)
     }
 
     pub fn delete_queue_entry(&self, id: i64) -> Result<()> {
         self.save_last_watched()?;
-        self.set(json!(["playlist-remove", id]))
+        self.set(&json!(["playlist-remove", id]))
     }
 
     fn save_last_watched(&self) -> Result<()> {
-        self.set(json!(["write-watch-later-config"]))
+        self.set(&json!(["write-watch-later-config"]))
     }
 
     pub fn get_paused(&self) -> Result<bool> {
@@ -247,9 +266,9 @@ impl Mpv {
 
     pub fn set_now_playing(&self, filepath: &str, play_next: bool, play_last: bool) -> Result<()> {
         if play_next {
-            self.set(json!(["loadfile", filepath, "insert-next-play"]))
+            self.set(&json!(["loadfile", filepath, "insert-next-play"]))
         } else if play_last {
-            self.set(json!(["loadfile", filepath, "append-play"]))
+            self.set(&json!(["loadfile", filepath, "append-play"]))
         } else {
             Err(Error::BadRequest(
                 "GetNowPlaying called incorrectly; need to specify a mode".to_string(),
@@ -259,29 +278,29 @@ impl Mpv {
 
     pub fn get_vol(&self) -> Result<i64> {
         let volume: f64 = self.get("volume")?;
-        Ok(volume as i64)
+        Ok(f64_to_i64(volume))
     }
 
     pub fn set_vol(&self, vol: i64) -> Result<()> {
-        self.set(json!(["set_property", "volume", vol]))
+        self.set(&json!(["set_property", "volume", vol]))
     }
 
     pub fn get_pos(&self) -> Result<i64> {
         let position: f64 = self.get("time-pos")?;
-        Ok(position as i64)
+        Ok(f64_to_i64(position))
     }
 
     pub fn get_time_remaining(&self) -> Result<i64> {
         let remaining: f64 = self.get("time-remaining")?;
-        Ok(remaining as i64)
+        Ok(f64_to_i64(remaining))
     }
 
     pub fn set_pos(&self, pos: i64) -> Result<()> {
-        self.set(json!(["set_property", "time-pos", pos]))
+        self.set(&json!(["set_property", "time-pos", pos]))
     }
 
     pub fn screenshot_to_file(&self, filename: &str) -> Result<()> {
-        self.set(json!(["screenshot-to-file", filename, "subtitles"]))
+        self.set(&json!(["screenshot-to-file", filename, "subtitles"]))
     }
 
     pub fn get_tracks(&self) -> Result<Vec<Track>> {
@@ -289,11 +308,11 @@ impl Mpv {
     }
 
     pub fn set_sub_visibility(&self, visible: bool) -> Result<()> {
-        self.set(json!(["set_property", "sub-visibility", visible]))
+        self.set(&json!(["set_property", "sub-visibility", visible]))
     }
 
     pub fn set_sub_track(&self, track_id: i64) -> Result<()> {
-        self.set(json!(["set_property", "sid", track_id]))
+        self.set(&json!(["set_property", "sid", track_id]))
     }
 
     pub fn get_sub_delay(&self) -> Result<f64> {
@@ -301,16 +320,16 @@ impl Mpv {
     }
 
     pub fn set_sub_delay(&self, delay: f64) -> Result<()> {
-        self.set(json!(["set_property", "sub-delay", delay]))
+        self.set(&json!(["set_property", "sub-delay", delay]))
     }
 
     pub fn sub_seek(&self, skip: i64) -> Result<()> {
-        self.set(json!(["sub-seek", skip]))
+        self.set(&json!(["sub-seek", skip]))
     }
 
     pub fn get_current_sub_filename(&self) -> Result<String> {
         for track in self.get_tracks()? {
-            if track.track_type == "sub" && track.selected && track.external {
+            if track.kind == "sub" && track.selected && track.external {
                 return Ok(track.external_filename);
             }
         }
@@ -318,7 +337,7 @@ impl Mpv {
     }
 
     pub fn sub_reload(&self) -> Result<()> {
-        self.set(json!(["sub-reload"]))
+        self.set(&json!(["sub-reload"]))
     }
 
     pub fn ping(&self) -> Result<i64> {
@@ -340,6 +359,6 @@ impl Mpv {
             "tron" => "lavfi=[edgedetect=low=0.1:high=0.4]",
             _ => "",
         };
-        self.set(json!(["set_property", "vf", filter_cmd]))
+        self.set(&json!(["set_property", "vf", filter_cmd]))
     }
 }

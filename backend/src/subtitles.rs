@@ -27,7 +27,7 @@ pub fn shift_subtitle_file(path: &Path, delta_seconds: f64) -> Result<()> {
     let bytes = std::fs::read(path)?;
     let mut subtitles =
         subcue::parse(&bytes, format).map_err(|err| Error::Subtitle(err.to_string()))?;
-    let delta_ms = (delta_seconds * 1000.0).trunc() as i64;
+    let delta_ms = crate::mpv::f64_to_i64(delta_seconds * 1000.0);
     for cue in &mut subtitles.cues {
         cue.start.0 = cue.start.0.saturating_add(delta_ms).max(0);
         cue.end.0 = cue.end.0.saturating_add(delta_ms).max(0);
@@ -50,6 +50,7 @@ pub fn shift_subtitle_file(path: &Path, delta_seconds: f64) -> Result<()> {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
     use std::io::Write;

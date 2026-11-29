@@ -3,7 +3,7 @@ use std::process::{Command, ExitStatus, Stdio};
 
 use crate::error::{Error, Result};
 
-/// Upgrade GNUPlex from the git checkout containing the executable.
+/// Upgrade `GNUPlex` from the git checkout containing the executable.
 /// The boolean result says whether an upgrade actually happened.
 pub fn upgrade_gnuplex(exe: &Path, interactive: bool) -> Result<bool> {
     let cwd = exe.parent().map_or_else(

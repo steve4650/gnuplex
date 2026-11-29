@@ -51,6 +51,7 @@ where
     serializer.serialize_str(&rfc3339_string(dt))
 }
 
+#[allow(clippy::ref_option)]
 pub fn serialize_optional_time<S>(
     dt: &Option<DateTime<Utc>>,
     serializer: S,
@@ -65,6 +66,7 @@ where
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
     use chrono::Timelike;

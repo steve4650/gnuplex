@@ -13,7 +13,7 @@ pub fn escape_path_segment(value: &str) -> String {
         if allowed {
             out.push(byte as char);
         } else {
-            write!(out, "%{byte:02X}").expect("writing to a String cannot fail");
+            let _ = write!(out, "%{byte:02X}");
         }
     }
     out

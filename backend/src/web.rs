@@ -23,6 +23,7 @@ use crate::models::{
     CastBody, FileExtension, FilterBody, MediaDir, MediaItem, MediaItemsRes, PlayMediaBody,
     PosBody, Screenshot, SkipBody, SubBody, Track, VersionInfo, VolBody,
 };
+use crate::mpv::Mpv;
 use crate::upgrade::upgrade_gnuplex;
 use crate::url::escape_relative_segment;
 
@@ -178,8 +179,8 @@ fn response(status: StatusCode, content_type: Option<&'static str>, body: Vec<u8
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let status = match self {
-            Error::BadRequest(_) => StatusCode::BAD_REQUEST,
-            Error::NotFound(_) => StatusCode::NOT_FOUND,
+            Self::BadRequest(_) => StatusCode::BAD_REQUEST,
+            Self::NotFound(_) => StatusCode::NOT_FOUND,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         };
         if status == StatusCode::INTERNAL_SERVER_ERROR {
@@ -272,8 +273,7 @@ async fn directory_listing(dir: &Path) -> AppResult<String> {
         } else {
             escape_relative_segment(&name)
         };
-        writeln!(body, "<a href=\"{}\">{}</a>", href, html_escape(&display))
-            .expect("writing to a String cannot fail");
+        let _ = writeln!(body, "<a href=\"{}\">{}</a>", href, html_escape(&display));
     }
     body.push_str("</pre>\n");
     Ok(body)
@@ -304,29 +304,29 @@ async fn api_version() -> Json<VersionInfo> {
 }
 
 async fn api_play(State(state): State<SharedState>) -> AppResult<StatusCode> {
-    with_mpv(&state, |mpv| mpv.play()).await?;
+    with_mpv(&state, Mpv::play).await?;
     Ok(StatusCode::OK)
 }
 
 async fn api_pause(State(state): State<SharedState>) -> AppResult<StatusCode> {
-    with_mpv(&state, |mpv| mpv.pause()).await?;
+    with_mpv(&state, Mpv::pause).await?;
     Ok(StatusCode::OK)
 }
 
 async fn api_playpause(State(state): State<SharedState>) -> AppResult<StatusCode> {
-    with_mpv(&state, |mpv| mpv.play_pause()).await?;
+    with_mpv(&state, Mpv::play_pause).await?;
     Ok(StatusCode::OK)
 }
 
 async fn api_skip(State(state): State<SharedState>) -> AppResult<StatusCode> {
-    with_mpv(&state, |mpv| mpv.skip()).await?;
+    with_mpv(&state, Mpv::skip).await?;
     Ok(StatusCode::OK)
 }
 
 async fn api_now_playing(
     State(state): State<SharedState>,
 ) -> AppResult<Json<Option<Vec<MediaItem>>>> {
-    let media = with_gnuplex(&state, |gnuplex| gnuplex.get_now_playing()).await?;
+    let media = with_gnuplex(&state, Gnuplex::get_now_playing).await?;
     Ok(Json(media))
 }
 
@@ -353,12 +353,12 @@ async fn api_cast(
 }
 
 async fn api_paused(State(state): State<SharedState>) -> AppResult<Json<bool>> {
-    let paused = with_mpv(&state, |mpv| mpv.get_paused()).await?;
+    let paused = with_mpv(&state, Mpv::get_paused).await?;
     Ok(Json(paused))
 }
 
 async fn api_get_vol(State(state): State<SharedState>) -> AppResult<Json<i64>> {
-    let vol = with_mpv(&state, |mpv| mpv.get_vol()).await?;
+    let vol = with_mpv(&state, Mpv::get_vol).await?;
     Ok(Json(vol))
 }
 
@@ -371,7 +371,7 @@ async fn api_set_vol(
 }
 
 async fn api_get_media_dirs(State(state): State<SharedState>) -> AppResult<Json<Vec<MediaDir>>> {
-    let dirs = with_gnuplex(&state, |gnuplex| gnuplex.media_dirs()).await?;
+    let dirs = with_gnuplex(&state, Gnuplex::media_dirs).await?;
     Ok(Json(dirs))
 }
 
@@ -386,7 +386,7 @@ async fn api_set_media_dirs(
 async fn api_get_file_exts(
     State(state): State<SharedState>,
 ) -> AppResult<Json<Vec<FileExtension>>> {
-    let extensions = with_gnuplex(&state, |gnuplex| gnuplex.file_exts()).await?;
+    let extensions = with_gnuplex(&state, Gnuplex::file_exts).await?;
     Ok(Json(extensions))
 }
 
@@ -399,12 +399,12 @@ async fn api_set_file_exts(
 }
 
 async fn api_get_pos(State(state): State<SharedState>) -> AppResult<Json<i64>> {
-    let position = with_mpv(&state, |mpv| mpv.get_pos()).await?;
+    let position = with_mpv(&state, Mpv::get_pos).await?;
     Ok(Json(position))
 }
 
 async fn api_time_remaining(State(state): State<SharedState>) -> AppResult<Json<i64>> {
-    let remaining = with_mpv(&state, |mpv| mpv.get_time_remaining()).await?;
+    let remaining = with_mpv(&state, Mpv::get_time_remaining).await?;
     Ok(Json(remaining))
 }
 
@@ -417,7 +417,7 @@ async fn api_set_pos(
 }
 
 async fn api_last_25(State(state): State<SharedState>) -> AppResult<Json<Vec<MediaItem>>> {
-    let items = with_gnuplex(&state, |gnuplex| gnuplex.last_25_played()).await?;
+    let items = with_gnuplex(&state, Gnuplex::last_25_played).await?;
     Ok(Json(items))
 }
 
@@ -433,12 +433,12 @@ async fn api_media_items(
 }
 
 async fn api_scan_lib(State(state): State<SharedState>) -> AppResult<StatusCode> {
-    with_gnuplex(&state, |gnuplex| gnuplex.scan_lib()).await?;
+    with_gnuplex(&state, Gnuplex::scan_lib).await?;
     Ok(StatusCode::OK)
 }
 
 async fn api_get_subs(State(state): State<SharedState>) -> AppResult<Json<Option<Vec<Track>>>> {
-    let subs = with_gnuplex(&state, |gnuplex| gnuplex.get_subs()).await?;
+    let subs = with_gnuplex(&state, Gnuplex::get_subs).await?;
     Ok(Json(subs))
 }
 
@@ -459,7 +459,7 @@ async fn api_set_subs(
 }
 
 async fn api_get_sub_delay(State(state): State<SharedState>) -> AppResult<Json<f64>> {
-    let delay = with_mpv(&state, |mpv| mpv.get_sub_delay()).await?;
+    let delay = with_mpv(&state, Mpv::get_sub_delay).await?;
     Ok(Json(delay))
 }
 
@@ -480,7 +480,7 @@ async fn api_sub_seek(
 }
 
 async fn api_sub_save(State(state): State<SharedState>) -> AppResult<StatusCode> {
-    with_gnuplex(&state, |gnuplex| gnuplex.save_sub_delay()).await?;
+    with_gnuplex(&state, Gnuplex::save_sub_delay).await?;
     Ok(StatusCode::OK)
 }
 
@@ -527,7 +527,7 @@ async fn api_get_screenshots(
 }
 
 async fn api_take_screenshot(State(state): State<SharedState>) -> AppResult<Json<Screenshot>> {
-    let screenshot = with_gnuplex(&state, |gnuplex| gnuplex.take_screenshot()).await?;
+    let screenshot = with_gnuplex(&state, Gnuplex::take_screenshot).await?;
     Ok(Json(screenshot))
 }
 #[cfg(test)]

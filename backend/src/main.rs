@@ -29,6 +29,7 @@ use crate::web::{AppState, router};
 
 #[derive(Debug, Parser)]
 #[command(name = "gnuplex", disable_version_flag = true)]
+#[allow(clippy::struct_excessive_bools)]
 struct Args {
     /// Run in prod mode.
     #[arg(long)]
@@ -45,7 +46,7 @@ struct Args {
     /// HTTP server's port.
     #[arg(long, default_value_t = 40000)]
     port: u16,
-    /// Upgrade GNUPlex.
+    /// Upgrade `GNUPlex`.
     #[arg(long)]
     upgrade: bool,
     /// Directory containing config files and Lua scripts for mpv.
@@ -201,7 +202,7 @@ async fn scheduler(gnuplex: Arc<Gnuplex>, shutdown: watch::Sender<bool>) {
                 }
                 Ok(false) => {}
                 Err(err) => {
-                    error!("c4cde0b8-1fd5-4ab0-a081-c59b4944e6af: upgrade job failed: {err}")
+                    error!("c4cde0b8-1fd5-4ab0-a081-c59b4944e6af: upgrade job failed: {err}");
                 }
             }
         }

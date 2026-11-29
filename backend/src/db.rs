@@ -25,6 +25,7 @@ pub struct Db {
     conn: Mutex<Connection>,
 }
 
+#[allow(clippy::significant_drop_tightening)]
 impl Db {
     pub fn init(path: impl AsRef<Path>) -> Result<Self> {
         let conn = Connection::open(path)?;
@@ -54,7 +55,7 @@ impl Db {
             },
         )?;
         conn.execute_batch(
-            r#"
+            r"
 CREATE TABLE IF NOT EXISTS `media_items` (`id` integer PRIMARY KEY AUTOINCREMENT,`created_at` datetime,`updated_at` datetime,`deleted_at` datetime,`path` text,`last_played` text,`temp` numeric DEFAULT false,`type` integer,`last_scan_uuid` text);
 CREATE UNIQUE INDEX IF NOT EXISTS `idx_media_items_path` ON `media_items`(`path`);
 CREATE INDEX IF NOT EXISTS `idx_media_items_last_played` ON `media_items`(`last_played` desc);
@@ -66,7 +67,7 @@ CREATE INDEX IF NOT EXISTS `idx_media_dirs_last_scanned` ON `media_dirs`(`last_s
 CREATE INDEX IF NOT EXISTS `idx_media_dirs_deleted_at` ON `media_dirs`(`deleted_at`);
 CREATE TABLE IF NOT EXISTS `file_extensions` (`id` integer PRIMARY KEY AUTOINCREMENT,`created_at` datetime,`updated_at` datetime,`deleted_at` datetime,`extension` text);
 CREATE INDEX IF NOT EXISTS `idx_file_extensions_deleted_at` ON `file_extensions`(`deleted_at`);
-"#,
+",
         )?;
         Ok(Self {
             conn: Mutex::new(conn),
@@ -77,7 +78,7 @@ CREATE INDEX IF NOT EXISTS `idx_file_extensions_deleted_at` ON `file_extensions`
         crate::sync::lock(&self.conn)
     }
 
-    /// Update a MediaItem's LastPlayed attribute to be the current time.
+    /// Update a `MediaItem`'s `LastPlayed` attribute to be the current time.
     pub fn update_last_played(&self, id: i64) -> Result<()> {
         let now = to_db_time(&Utc::now());
         self.connection().execute(
@@ -93,11 +94,14 @@ CREATE INDEX IF NOT EXISTS `idx_file_extensions_deleted_at` ON `file_extensions`
             "SELECT id, created_at, updated_at, deleted_at, extension FROM file_extensions WHERE deleted_at IS NULL",
         )?;
         let rows = stmt.query_map([], |row| {
+            let created_at: Option<String> = row.get(1)?;
+            let updated_at: Option<String> = row.get(2)?;
+            let deleted_at: Option<String> = row.get(3)?;
             Ok(FileExtension {
                 id: row.get(0)?,
-                created_at: read_time(row.get(1)?),
-                updated_at: read_time(row.get(2)?),
-                deleted_at: read_opt_time(row.get(3)?),
+                created_at: read_time(created_at.as_deref()),
+                updated_at: read_time(updated_at.as_deref()),
+                deleted_at: read_opt_time(deleted_at.as_deref()),
                 extension: row.get(4)?,
             })
         })?;
@@ -138,11 +142,14 @@ CREATE INDEX IF NOT EXISTS `idx_file_extensions_deleted_at` ON `file_extensions`
              FROM media_dirs WHERE deleted_at IS NULL ORDER BY path",
         )?;
         let rows = stmt.query_map([], |row| {
+            let created_at: Option<String> = row.get(1)?;
+            let updated_at: Option<String> = row.get(2)?;
+            let deleted_at: Option<String> = row.get(3)?;
             Ok(MediaDir {
                 id: row.get(0)?,
-                created_at: read_time(row.get(1)?),
-                updated_at: read_time(row.get(2)?),
-                deleted_at: read_opt_time(row.get(3)?),
+                created_at: read_time(created_at.as_deref()),
+                updated_at: read_time(updated_at.as_deref()),
+                deleted_at: read_opt_time(deleted_at.as_deref()),
                 path: row.get(4)?,
                 last_scanned: row.get(5)?,
             })
@@ -150,7 +157,7 @@ CREATE INDEX IF NOT EXISTS `idx_file_extensions_deleted_at` ON `file_extensions`
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
-    /// Set the configured list of directories to scan for MediaItems.
+    /// Set the configured list of directories to scan for `MediaItems`.
     pub fn set_media_dirs(&self, media_dirs: &[String]) -> Result<()> {
         let mut conn = self.connection();
         let existing = {
@@ -180,7 +187,7 @@ CREATE INDEX IF NOT EXISTS `idx_file_extensions_deleted_at` ON `file_extensions`
         Ok(tx.commit()?)
     }
 
-    /// Get the most recent 25 played MediaItems.
+    /// Get the most recent 25 played `MediaItems`.
     pub fn get_last_25_played(&self) -> Result<Vec<MediaItem>> {
         let conn = self.connection();
         let sql = select_media_items(
@@ -192,7 +199,7 @@ CREATE INDEX IF NOT EXISTS `idx_file_extensions_deleted_at` ON `file_extensions`
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
-    /// Get all MediaItems which match the given search string.
+    /// Get all `MediaItems` which match the given search string.
     pub fn get_media_items(&self, search: &str, offset: i64) -> Result<(Vec<MediaItem>, i64)> {
         let search = search.trim();
         let conn = self.connection();
@@ -242,7 +249,7 @@ CREATE INDEX IF NOT EXISTS `idx_file_extensions_deleted_at` ON `file_extensions`
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
-    /// Get a MediaItem by primary key.
+    /// Get a `MediaItem` by primary key.
     pub fn get_media_item_by_id(&self, id: u64) -> Result<Option<MediaItem>> {
         let id = i64::try_from(id).map_err(|_| {
             crate::error::Error::BadRequest(format!("media item id {id} is too large"))
@@ -254,7 +261,7 @@ CREATE INDEX IF NOT EXISTS `idx_file_extensions_deleted_at` ON `file_extensions`
             .map_err(Into::into)
     }
 
-    /// Get a MediaItem by path.
+    /// Get a `MediaItem` by path.
     pub fn get_media_item_by_path(&self, path: &str) -> Result<Option<MediaItem>> {
         let conn = self.connection();
         let sql = select_media_items("WHERE path = ? AND deleted_at IS NULL ORDER BY id LIMIT 1");
@@ -317,23 +324,25 @@ CREATE INDEX IF NOT EXISTS `idx_file_extensions_deleted_at` ON `file_extensions`
     }
 }
 
-fn read_time(value: Option<String>) -> DateTime<Utc> {
+fn read_time(value: Option<&str>) -> DateTime<Utc> {
     value
-        .as_deref()
         .and_then(parse_db_time)
         .unwrap_or(DateTime::UNIX_EPOCH)
 }
 
-fn read_opt_time(value: Option<String>) -> Option<DateTime<Utc>> {
-    value.as_deref().and_then(parse_db_time)
+fn read_opt_time(value: Option<&str>) -> Option<DateTime<Utc>> {
+    value.and_then(parse_db_time)
 }
 
 fn read_media_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<MediaItem> {
+    let created_at: Option<String> = row.get(1)?;
+    let updated_at: Option<String> = row.get(2)?;
+    let deleted_at: Option<String> = row.get(3)?;
     Ok(MediaItem {
         id: row.get(0)?,
-        created_at: read_time(row.get(1)?),
-        updated_at: read_time(row.get(2)?),
-        deleted_at: read_opt_time(row.get(3)?),
+        created_at: read_time(created_at.as_deref()),
+        updated_at: read_time(updated_at.as_deref()),
+        deleted_at: read_opt_time(deleted_at.as_deref()),
         path: row.get(4)?,
         last_played: row.get(5)?,
         temp: row.get::<_, i64>(6)? != 0,
@@ -354,6 +363,7 @@ pub fn build_search_regex(search: &str) -> String {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
     use crate::timestamps::rfc3339_string;
@@ -496,7 +506,7 @@ mod tests {
         {
             let conn = Connection::open(&path).unwrap();
             conn.execute_batch(
-                r#"
+                r"
 CREATE TABLE `media_items` (`id` integer PRIMARY KEY AUTOINCREMENT,`created_at` datetime,`updated_at` datetime,`deleted_at` datetime,`path` text,`last_played` text,`temp` numeric DEFAULT false,`type` integer,`last_scan_uuid` text);
 CREATE UNIQUE INDEX `idx_media_items_path` ON `media_items`(`path`);
 INSERT INTO media_items (created_at, updated_at, deleted_at, path, last_played, temp, type, last_scan_uuid)
@@ -509,7 +519,7 @@ VALUES ('2021-05-01 12:34:56.789+00:00', '2021-05-01 12:34:56.789+00:00', '/medi
 CREATE TABLE `file_extensions` (`id` integer PRIMARY KEY AUTOINCREMENT,`created_at` datetime,`updated_at` datetime,`deleted_at` datetime,`extension` text);
 INSERT INTO file_extensions (created_at, updated_at, extension)
 VALUES ('2021-05-01 12:34:56.789+00:00', '2021-05-01 12:34:56.789+00:00', 'mkv');
-"#,
+",
             )
             .unwrap();
         }

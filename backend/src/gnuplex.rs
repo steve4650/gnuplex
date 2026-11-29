@@ -60,7 +60,7 @@ pub struct Gnuplex {
 }
 
 impl Gnuplex {
-    pub fn new(
+    pub const fn new(
         db: Db,
         mpv: Arc<Mpv>,
         screenshots_dir: PathBuf,
@@ -76,7 +76,7 @@ impl Gnuplex {
         }
     }
 
-    pub fn mpv(&self) -> &Arc<Mpv> {
+    pub const fn mpv(&self) -> &Arc<Mpv> {
         &self.mpv
     }
 
@@ -116,7 +116,7 @@ impl Gnuplex {
         self.db.get_media_items(search, offset)
     }
 
-    /// Update GNUPlex's stored MediaItems using its configured MediaDirs.
+    /// Update `GNUPlex`'s stored `MediaItems` using its configured `MediaDirs`.
     pub fn scan_lib(&self) -> Result<()> {
         let media_dirs = self.db.get_media_dirs()?;
         let file_extensions: HashSet<String> = self
@@ -147,7 +147,7 @@ impl Gnuplex {
         self.db.delete_media_item_files_not_matching_uuid(&scan_id)
     }
 
-    /// Returns the currently playing MediaItems, or None when nothing is
+    /// Returns the currently playing `MediaItems`, or None when nothing is
     /// loaded.
     pub fn get_now_playing(&self) -> Result<Option<Vec<MediaItem>>> {
         let playlist = match self.mpv.get_now_playing() {
@@ -196,7 +196,7 @@ impl Gnuplex {
         }
     }
 
-    /// Play a MediaItem from the library by ID.
+    /// Play a `MediaItem` from the library by ID.
     pub fn play_by_id(&self, id: u64, play_next: bool, play_last: bool) -> Result<()> {
         let media_item = self
             .db
@@ -207,7 +207,7 @@ impl Gnuplex {
         self.db.update_last_played(media_item.id)
     }
 
-    /// Play a MediaItem by path or URL.
+    /// Play a `MediaItem` by path or URL.
     fn play_by_path(
         &self,
         path: &str,
@@ -254,7 +254,7 @@ impl Gnuplex {
             .mpv
             .get_tracks()?
             .into_iter()
-            .filter(|track| track.track_type == "sub")
+            .filter(|track| track.kind == "sub")
             .collect();
         if subs.is_empty() {
             Ok(None)

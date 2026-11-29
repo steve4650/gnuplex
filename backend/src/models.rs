@@ -6,7 +6,8 @@ use crate::timestamps::{serialize_optional_time, serialize_time};
 pub const MEDIA_TYPE_FILE: i64 = 1;
 pub const MEDIA_TYPE_URL: i64 = 2;
 
-fn queue_id_absent(value: &Option<i64>) -> bool {
+#[allow(clippy::ref_option)]
+const fn queue_id_absent(value: &Option<i64>) -> bool {
     matches!(value, None | Some(0))
 }
 
@@ -72,7 +73,7 @@ pub struct Track {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub title: String,
     #[serde(rename = "type")]
-    pub track_type: String,
+    pub kind: String,
     pub selected: bool,
     pub external: bool,
     #[serde(rename = "external-filename", skip_serializing_if = "String::is_empty")]
@@ -143,7 +144,7 @@ pub struct PosBody {
     pub pos: i64,
 }
 
-fn default_sub_id() -> i64 {
+const fn default_sub_id() -> i64 {
     -1
 }
 
@@ -180,6 +181,7 @@ pub struct SkipBody {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -193,7 +195,7 @@ mod tests {
 
         let track: Track = serde_json::from_str(r#"{"id":3,"type":"sub"}"#).unwrap();
         assert_eq!(track.id, 3);
-        assert_eq!(track.track_type, "sub");
+        assert_eq!(track.kind, "sub");
         assert_eq!(track.title, "");
         assert!(!track.external);
 
