@@ -28,7 +28,7 @@ pub enum Error {
     #[error("not found: {0}")]
     NotFound(String),
 
-    #[error("invalid request: {0}")]
+    #[error("{0}")]
     BadRequest(String),
 
     #[error("subtitle error: {0}")]

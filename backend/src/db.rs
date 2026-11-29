@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Mutex;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, FixedOffset};
 use regex::Regex;
 use rusqlite::functions::FunctionFlags;
 use rusqlite::types::Value;
@@ -11,7 +11,7 @@ use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 
 use crate::error::Result;
 use crate::models::{FileExtension, MEDIA_TYPE_FILE, MEDIA_TYPE_URL, MediaDir, MediaItem};
-use crate::timestamps::{parse_db_time, to_db_time};
+use crate::timestamps::{local_now, parse_db_time, to_db_time, zero_time};
 
 const MEDIA_ITEM_COLUMNS: &str =
     "id, created_at, updated_at, deleted_at, path, last_played, temp, type, last_scan_uuid";
@@ -80,7 +80,7 @@ CREATE INDEX IF NOT EXISTS `idx_file_extensions_deleted_at` ON `file_extensions`
 
     /// Update a `MediaItem`'s `LastPlayed` attribute to be the current time.
     pub fn update_last_played(&self, id: i64) -> Result<()> {
-        let now = to_db_time(&Utc::now());
+        let now = to_db_time(&local_now());
         self.connection().execute(
             "UPDATE media_items SET last_played = ?, updated_at = ? WHERE id = ?",
             params![now, now, id],
@@ -110,15 +110,12 @@ CREATE INDEX IF NOT EXISTS `idx_file_extensions_deleted_at` ON `file_extensions`
 
     /// Replace the configured list of file extensions.
     pub fn set_file_exts(&self, extensions: &[String]) -> Result<()> {
-        let mut extensions: Vec<String> = extensions
+        let extensions: Vec<String> = extensions
             .iter()
-            .map(|extension| extension.trim_start_matches('.').to_lowercase())
-            .filter(|extension| !extension.is_empty())
+            .map(|extension| extension.to_lowercase())
             .collect();
-        extensions.sort_unstable();
-        extensions.dedup();
 
-        let now = to_db_time(&Utc::now());
+        let now = to_db_time(&local_now());
         let mut conn = self.connection();
         let tx = conn.transaction()?;
         tx.execute("DELETE FROM file_extensions", [])?;
@@ -172,7 +169,7 @@ CREATE INDEX IF NOT EXISTS `idx_file_extensions_deleted_at` ON `file_extensions`
         let tx = conn.transaction()?;
         let wanted: HashSet<&str> = media_dirs.iter().map(String::as_str).collect();
         for dir in media_dirs {
-            let now = Utc::now();
+            let now = local_now();
             tx.execute(
                 "INSERT INTO media_dirs (created_at, updated_at, deleted_at, path, last_scanned) \
                  VALUES (?, ?, NULL, ?, '') ON CONFLICT DO NOTHING",
@@ -251,9 +248,8 @@ CREATE INDEX IF NOT EXISTS `idx_file_extensions_deleted_at` ON `file_extensions`
 
     /// Get a `MediaItem` by primary key.
     pub fn get_media_item_by_id(&self, id: u64) -> Result<Option<MediaItem>> {
-        let id = i64::try_from(id).map_err(|_| {
-            crate::error::Error::BadRequest(format!("media item id {id} is too large"))
-        })?;
+        let id = i64::try_from(id)
+            .map_err(|_| crate::error::Error::Task(format!("media item id {id} is too large")))?;
         let conn = self.connection();
         let sql = select_media_items("WHERE id = ? AND deleted_at IS NULL ORDER BY id LIMIT 1");
         conn.query_row(&sql, params![id], read_media_item)
@@ -285,7 +281,7 @@ CREATE INDEX IF NOT EXISTS `idx_file_extensions_deleted_at` ON `file_extensions`
         let mut conn = self.connection();
         let tx = conn.transaction()?;
         for chunk in paths.chunks(100) {
-            let now = Utc::now();
+            let now = local_now();
             let created = to_db_time(&now);
             let updated = to_db_time(&now);
             let mut values = Vec::with_capacity(chunk.len() * 8);
@@ -304,8 +300,12 @@ CREATE INDEX IF NOT EXISTS `idx_file_extensions_deleted_at` ON `file_extensions`
                 values.push(Value::Integer(MEDIA_TYPE_FILE));
                 values.push(Value::Text(last_scan_uuid.to_string()));
             }
+            // GORM's UpdateAll refreshs every column from the new row.
             sql.push_str(
-                " ON CONFLICT (path) DO UPDATE SET last_scan_uuid = excluded.last_scan_uuid",
+                " ON CONFLICT (path) DO UPDATE SET \
+                 created_at = excluded.created_at, updated_at = excluded.updated_at, \
+                 deleted_at = NULL, last_played = '', temp = 0, type = excluded.type, \
+                 last_scan_uuid = excluded.last_scan_uuid",
             );
             tx.execute(&sql, params_from_iter(values))?;
         }
@@ -313,7 +313,7 @@ CREATE INDEX IF NOT EXISTS `idx_file_extensions_deleted_at` ON `file_extensions`
     }
 
     pub fn add_media_item_url(&self, url: &str) -> Result<()> {
-        let now = Utc::now();
+        let now = local_now();
         self.connection().execute(
             "INSERT INTO media_items \
              (created_at, updated_at, deleted_at, path, last_played, temp, type, last_scan_uuid) \
@@ -324,13 +324,11 @@ CREATE INDEX IF NOT EXISTS `idx_file_extensions_deleted_at` ON `file_extensions`
     }
 }
 
-fn read_time(value: Option<&str>) -> DateTime<Utc> {
-    value
-        .and_then(parse_db_time)
-        .unwrap_or(DateTime::UNIX_EPOCH)
+fn read_time(value: Option<&str>) -> DateTime<FixedOffset> {
+    value.and_then(parse_db_time).unwrap_or_else(zero_time)
 }
 
-fn read_opt_time(value: Option<&str>) -> Option<DateTime<Utc>> {
+fn read_opt_time(value: Option<&str>) -> Option<DateTime<FixedOffset>> {
     value.and_then(parse_db_time)
 }
 
@@ -396,7 +394,7 @@ mod tests {
             "/media/Movie [1080p].mp4",
             "/media/Show (2020) S01.mkv",
         ];
-        let now = Utc::now();
+        let now = local_now();
         {
             let conn = db.connection();
             for path in paths {
@@ -457,7 +455,7 @@ mod tests {
     }
 
     #[test]
-    fn set_file_exts_normalizes_and_replaces() {
+    fn set_file_exts_lowercases_and_replaces() {
         let dir = tempfile::tempdir().unwrap();
         let db = Db::init(dir.path().join("test.db")).unwrap();
         db.set_file_exts(&["MKV".to_string(), ".mp4".to_string(), "mkv".to_string()])
@@ -468,7 +466,8 @@ mod tests {
             .into_iter()
             .map(|extension| extension.extension)
             .collect();
-        assert_eq!(extensions, ["mkv", "mp4"]);
+        // The Go backend lowercases but neither trims nor deduplicates.
+        assert_eq!(extensions, ["mkv", ".mp4", "mkv"]);
 
         db.set_file_exts(&[]).unwrap();
         assert!(db.get_file_exts().unwrap().is_empty());

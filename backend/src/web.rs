@@ -3,15 +3,16 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
-use axum::Json;
 use axum::Router;
 use axum::body::{Body, HttpBody};
-use axum::extract::{Query, Request, State};
+use axum::extract::rejection::QueryRejection;
+use axum::extract::{FromRequest, Query, Request, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
-use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 use tower_http::services::ServeDir;
 use tracing::{Level, debug, enabled, error, info};
@@ -20,12 +21,48 @@ use crate::consts;
 use crate::error::{Error, Result as AppResult};
 use crate::gnuplex::Gnuplex;
 use crate::models::{
-    CastBody, FileExtension, FilterBody, MediaDir, MediaItem, MediaItemsRes, PlayMediaBody,
-    PosBody, Screenshot, SkipBody, SubBody, Track, VersionInfo, VolBody,
+    CastBody, FileExtension, FilterBody, GoNumber, MediaDir, MediaItem, MediaItemsRes,
+    PlayMediaBody, PosBody, Screenshot, SkipBody, SubBody, Track, VersionInfo, VolBody,
 };
 use crate::mpv::Mpv;
 use crate::upgrade::upgrade_gnuplex;
 use crate::url::escape_relative_segment;
+
+/// Go's Gin writes JSON with an explicit charset, and reports every body
+/// parsing failure as `bad body format`. Keep that behaviour here instead of
+/// using axum's default `Json` extractor.
+#[derive(Debug, Clone, Copy)]
+pub struct Json<T>(pub T);
+
+impl<T, S> FromRequest<S> for Json<T>
+where
+    T: DeserializeOwned,
+    S: Send + Sync,
+{
+    type Rejection = Error;
+
+    async fn from_request(request: Request, _state: &S) -> Result<Self, Self::Rejection> {
+        let bytes = axum::body::to_bytes(request.into_body(), usize::MAX)
+            .await
+            .map_err(|_| Error::BadRequest("bad body format".to_string()))?;
+        let value = serde_json::from_slice(&bytes)
+            .map_err(|_| Error::BadRequest("bad body format".to_string()))?;
+        Ok(Self(value))
+    }
+}
+
+impl<T: Serialize> IntoResponse for Json<T> {
+    fn into_response(self) -> Response {
+        match serde_json::to_vec(&self.0) {
+            Ok(bytes) => response(
+                StatusCode::OK,
+                Some("application/json; charset=utf-8"),
+                bytes,
+            ),
+            Err(error) => Error::Json(error).into_response(),
+        }
+    }
+}
 
 pub struct AppState {
     pub gnuplex: Arc<Gnuplex>,
@@ -44,21 +81,26 @@ struct MediaItemsQuery {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct ScreenshotsQuery {
-    limit: i64,
+    limit: Option<i64>,
 }
 
 pub fn router(state: SharedState) -> Router {
-    let home = Router::<SharedState>::new().fallback_service(
-        ServeDir::new(state.gnuplex.static_files()).append_index_html_on_directories(true),
-    );
+    let home = Router::<SharedState>::new()
+        .fallback_service(
+            ServeDir::new(state.gnuplex.static_files()).append_index_html_on_directories(true),
+        )
+        .layer(middleware::from_fn(static_content_type));
     let screenshots = Router::<SharedState>::new()
         .route("/", get(screenshots_index))
-        .fallback_service(ServeDir::new(state.gnuplex.screenshots_dir()));
+        .fallback_service(ServeDir::new(state.gnuplex.screenshots_dir()))
+        .layer(middleware::from_fn(static_content_type));
 
     Router::new()
         .route("/", get(root_redirect))
         .route("/gnuplex", get(root_redirect))
+        .route("/home/", get(home_index))
         .nest("/home", home)
+        .route("/screenshots/", get(screenshots_index))
         .nest("/screenshots", screenshots)
         .route("/api/version", get(api_version))
         .route("/api/play", post(api_play))
@@ -99,6 +141,7 @@ pub fn router(state: SharedState) -> Router {
         )
         .fallback(not_found)
         .method_not_allowed_fallback(not_found)
+        .layer(middleware::from_fn(redirect_api_trailing_slash))
         .layer(middleware::from_fn(log_request))
         .with_state(state)
 }
@@ -153,6 +196,41 @@ fn header_value(headers: &HeaderMap, name: HeaderName) -> &str {
         .unwrap_or_default()
 }
 
+/// Gin redirects `/api/foo/` to `/api/foo`; static paths keep their slash.
+async fn redirect_api_trailing_slash(request: Request, next: Next) -> Response {
+    let path = request.uri().path();
+    if path.starts_with("/api/") && path.len() > "/api/".len() && path.ends_with('/') {
+        let trimmed = path.trim_end_matches('/');
+        let location = match request.uri().query() {
+            Some(query) => format!("{trimmed}?{query}"),
+            None => trimmed.to_string(),
+        };
+        return redirect(&location);
+    }
+    next.run(request).await
+}
+
+/// `mime.TypeByExtension` adds a charset to text types, while tower-http does
+/// not. Serve static assets with the same content type as the Go backend.
+async fn static_content_type(request: Request, next: Next) -> Response {
+    let mut response = next.run(request).await;
+    let needs_charset = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.starts_with("text/") && !value.contains("charset="));
+    if needs_charset
+        && let Some(value) = response.headers_mut().get_mut(header::CONTENT_TYPE)
+        && let Ok(mut content_type) = value.to_str().map(str::to_owned)
+    {
+        content_type.push_str("; charset=utf-8");
+        if let Ok(updated) = HeaderValue::from_str(&content_type) {
+            *value = updated;
+        }
+    }
+    response
+}
+
 fn text_response(status: StatusCode, text: &str) -> Response {
     response(
         status,
@@ -180,7 +258,6 @@ impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let status = match self {
             Self::BadRequest(_) => StatusCode::BAD_REQUEST,
-            Self::NotFound(_) => StatusCode::NOT_FOUND,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         };
         if status == StatusCode::INTERNAL_SERVER_ERROR {
@@ -221,8 +298,21 @@ where
     run_blocking(move || work(&mpv)).await
 }
 
+fn json_error_zero(error: Error) -> Response {
+    error!(error = %error, "7b41dc45-5d59-42b0-9e9e-8ae89549669b: request failed");
+    response(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Some("application/json; charset=utf-8"),
+        b"0".to_vec(),
+    )
+}
+
 async fn not_found(State(_state): State<SharedState>) -> Response {
-    text_response(StatusCode::NOT_FOUND, "404 page not found")
+    response(
+        StatusCode::NOT_FOUND,
+        Some("text/plain"),
+        b"404 page not found".to_vec(),
+    )
 }
 
 fn redirect(location: &str) -> Response {
@@ -239,6 +329,15 @@ fn redirect(location: &str) -> Response {
 
 async fn root_redirect() -> Response {
     redirect("/home")
+}
+
+async fn home_index(State(state): State<SharedState>) -> AppResult<Response> {
+    let bytes = tokio::fs::read(state.gnuplex.static_files().join("index.html")).await?;
+    Ok(response(
+        StatusCode::OK,
+        Some("text/html; charset=utf-8"),
+        bytes,
+    ))
 }
 
 async fn screenshots_index(State(state): State<SharedState>) -> AppResult<Response> {
@@ -352,22 +451,26 @@ async fn api_cast(
     Ok(StatusCode::OK)
 }
 
-async fn api_paused(State(state): State<SharedState>) -> AppResult<Json<bool>> {
-    let paused = with_mpv(&state, Mpv::get_paused).await?;
-    Ok(Json(paused))
+async fn api_paused(State(state): State<SharedState>) -> Response {
+    match with_mpv(&state, Mpv::get_paused).await {
+        Ok(paused) => Json(paused).into_response(),
+        Err(error) => json_error_zero(error),
+    }
 }
 
-async fn api_get_vol(State(state): State<SharedState>) -> AppResult<Json<i64>> {
-    let vol = with_mpv(&state, Mpv::get_vol).await?;
-    Ok(Json(vol))
+async fn api_get_vol(State(state): State<SharedState>) -> Response {
+    match with_mpv(&state, Mpv::get_vol).await {
+        Ok(vol) => Json(vol).into_response(),
+        Err(error) => json_error_zero(error),
+    }
 }
 
 async fn api_set_vol(
     State(state): State<SharedState>,
     Json(body): Json<VolBody>,
-) -> AppResult<StatusCode> {
+) -> AppResult<Json<bool>> {
     with_mpv(&state, move |mpv| mpv.set_vol(body.vol)).await?;
-    Ok(StatusCode::OK)
+    Ok(Json(true))
 }
 
 async fn api_get_media_dirs(State(state): State<SharedState>) -> AppResult<Json<Vec<MediaDir>>> {
@@ -398,14 +501,18 @@ async fn api_set_file_exts(
     Ok(StatusCode::OK)
 }
 
-async fn api_get_pos(State(state): State<SharedState>) -> AppResult<Json<i64>> {
-    let position = with_mpv(&state, Mpv::get_pos).await?;
-    Ok(Json(position))
+async fn api_get_pos(State(state): State<SharedState>) -> Response {
+    match with_mpv(&state, Mpv::get_pos).await {
+        Ok(position) => Json(position).into_response(),
+        Err(error) => json_error_zero(error),
+    }
 }
 
-async fn api_time_remaining(State(state): State<SharedState>) -> AppResult<Json<i64>> {
-    let remaining = with_mpv(&state, Mpv::get_time_remaining).await?;
-    Ok(Json(remaining))
+async fn api_time_remaining(State(state): State<SharedState>) -> Response {
+    match with_mpv(&state, Mpv::get_time_remaining).await {
+        Ok(remaining) => Json(remaining).into_response(),
+        Err(error) => json_error_zero(error),
+    }
 }
 
 async fn api_set_pos(
@@ -423,13 +530,24 @@ async fn api_last_25(State(state): State<SharedState>) -> AppResult<Json<Vec<Med
 
 async fn api_media_items(
     State(state): State<SharedState>,
-    Query(query): Query<MediaItemsQuery>,
-) -> AppResult<Json<MediaItemsRes>> {
+    query: Result<Query<MediaItemsQuery>, QueryRejection>,
+) -> AppResult<Response> {
+    let query = match query {
+        Ok(query) => query,
+        // Go returns a bare 500 when `offset` cannot be parsed.
+        Err(_) => {
+            return Ok(response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                None,
+                Vec::new(),
+            ));
+        }
+    };
     let (items, count) = with_gnuplex(&state, move |gnuplex| {
         gnuplex.media_items(&query.search, query.offset)
     })
     .await?;
-    Ok(Json(MediaItemsRes { res: items, count }))
+    Ok(Json(MediaItemsRes { res: items, count }).into_response())
 }
 
 async fn api_scan_lib(State(state): State<SharedState>) -> AppResult<StatusCode> {
@@ -458,9 +576,11 @@ async fn api_set_subs(
     Ok(StatusCode::OK)
 }
 
-async fn api_get_sub_delay(State(state): State<SharedState>) -> AppResult<Json<f64>> {
-    let delay = with_mpv(&state, Mpv::get_sub_delay).await?;
-    Ok(Json(delay))
+async fn api_get_sub_delay(State(state): State<SharedState>) -> Response {
+    match with_mpv(&state, Mpv::get_sub_delay).await {
+        Ok(delay) => Json(GoNumber(delay)).into_response(),
+        Err(error) => json_error_zero(error),
+    }
 }
 
 async fn api_set_sub_delay(
@@ -516,14 +636,15 @@ async fn api_delete_queue_entry(
 
 async fn api_get_screenshots(
     State(state): State<SharedState>,
-    Query(query): Query<ScreenshotsQuery>,
-) -> AppResult<Json<Vec<Screenshot>>> {
-    let limit = if query.limit == 0 { 10 } else { query.limit };
+    query: Result<Query<ScreenshotsQuery>, QueryRejection>,
+) -> AppResult<Response> {
+    let query = query.map_err(|_| Error::BadRequest("bad limit".to_string()))?;
+    let limit = query.limit.unwrap_or(10);
     let screenshots = with_gnuplex(&state, move |gnuplex| {
         gnuplex.list_recent_screenshots(limit)
     })
     .await?;
-    Ok(Json(screenshots))
+    Ok(Json(screenshots).into_response())
 }
 
 async fn api_take_screenshot(State(state): State<SharedState>) -> AppResult<Json<Screenshot>> {

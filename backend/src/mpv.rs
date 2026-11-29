@@ -270,7 +270,7 @@ impl Mpv {
         } else if play_last {
             self.set(&json!(["loadfile", filepath, "append-play"]))
         } else {
-            Err(Error::BadRequest(
+            Err(Error::Mpv(
                 "GetNowPlaying called incorrectly; need to specify a mode".to_string(),
             ))
         }

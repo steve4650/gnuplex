@@ -1,4 +1,5 @@
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, FixedOffset};
+use serde::ser::Serializer;
 use serde::{Deserialize, Serialize};
 
 use crate::timestamps::{serialize_optional_time, serialize_time};
@@ -11,16 +12,34 @@ const fn queue_id_absent(value: &Option<i64>) -> bool {
     matches!(value, None | Some(0))
 }
 
+/// Serialize a float the way Go's `encoding/json` does: whole numbers have no
+/// decimal point (`0`, not `0.0`).
+#[derive(Debug, Clone, Copy)]
+pub struct GoNumber(pub f64);
+
+impl Serialize for GoNumber {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        if self.0.fract() == 0.0 && self.0.is_finite() {
+            serializer.serialize_i64(self.0 as i64)
+        } else {
+            serializer.serialize_f64(self.0)
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct MediaItem {
     #[serde(rename = "ID")]
     pub id: i64,
     #[serde(rename = "CreatedAt", serialize_with = "serialize_time")]
-    pub created_at: DateTime<Utc>,
+    pub created_at: DateTime<FixedOffset>,
     #[serde(rename = "UpdatedAt", serialize_with = "serialize_time")]
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: DateTime<FixedOffset>,
     #[serde(rename = "DeletedAt", serialize_with = "serialize_optional_time")]
-    pub deleted_at: Option<DateTime<Utc>>,
+    pub deleted_at: Option<DateTime<FixedOffset>>,
     #[serde(rename = "Path")]
     pub path: String,
     #[serde(rename = "LastPlayed")]
@@ -40,11 +59,11 @@ pub struct MediaDir {
     #[serde(rename = "ID")]
     pub id: i64,
     #[serde(rename = "CreatedAt", serialize_with = "serialize_time")]
-    pub created_at: DateTime<Utc>,
+    pub created_at: DateTime<FixedOffset>,
     #[serde(rename = "UpdatedAt", serialize_with = "serialize_time")]
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: DateTime<FixedOffset>,
     #[serde(rename = "DeletedAt", serialize_with = "serialize_optional_time")]
-    pub deleted_at: Option<DateTime<Utc>>,
+    pub deleted_at: Option<DateTime<FixedOffset>>,
     #[serde(rename = "Path")]
     pub path: String,
     #[serde(rename = "LastScanned")]
@@ -56,11 +75,11 @@ pub struct FileExtension {
     #[serde(rename = "ID")]
     pub id: i64,
     #[serde(rename = "CreatedAt", serialize_with = "serialize_time")]
-    pub created_at: DateTime<Utc>,
+    pub created_at: DateTime<FixedOffset>,
     #[serde(rename = "UpdatedAt", serialize_with = "serialize_time")]
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: DateTime<FixedOffset>,
     #[serde(rename = "DeletedAt", serialize_with = "serialize_optional_time")]
-    pub deleted_at: Option<DateTime<Utc>>,
+    pub deleted_at: Option<DateTime<FixedOffset>>,
     #[serde(rename = "Extension")]
     pub extension: String,
 }
@@ -93,7 +112,7 @@ pub struct Screenshot {
     pub name: String,
     pub url: String,
     #[serde(serialize_with = "serialize_time")]
-    pub modified_at: DateTime<Utc>,
+    pub modified_at: DateTime<FixedOffset>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -107,6 +126,7 @@ pub struct VersionInfo {
     pub version: String,
     pub source_hash: String,
     pub platform: String,
+    #[serde(rename = "go_version")]
     pub compiler_version: String,
 }
 
@@ -144,28 +164,12 @@ pub struct PosBody {
     pub pos: i64,
 }
 
-const fn default_sub_id() -> i64 {
-    -1
-}
-
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 pub struct SubBody {
-    #[serde(default)]
     pub visible: bool,
-    #[serde(default = "default_sub_id")]
     pub id: i64,
-    #[serde(default)]
     pub delay: f64,
-}
-
-impl Default for SubBody {
-    fn default() -> Self {
-        Self {
-            visible: false,
-            id: -1,
-            delay: 0.0,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -201,6 +205,6 @@ mod tests {
 
         let sub_body: SubBody = serde_json::from_str(r#"{"visible":false}"#).unwrap();
         assert!(!sub_body.visible);
-        assert_eq!(sub_body.id, -1);
+        assert_eq!(sub_body.id, 0);
     }
 }

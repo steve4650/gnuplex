@@ -2,16 +2,16 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use chrono::Utc;
 use tracing::warn;
 use uuid::Uuid;
 
 use crate::db::Db;
 use crate::error::{Error, Result};
-use crate::models::{FileExtension, MEDIA_TYPE_URL, MediaDir, MediaItem, Screenshot, Track};
+use crate::models::{FileExtension, MediaDir, MediaItem, Screenshot, Track};
 use crate::mpv::Mpv;
 use crate::screenshots;
 use crate::subtitles;
+use crate::timestamps::local_now;
 
 /// Flush the pending scan results after this many paths, so a large library
 /// does not have to fit in memory all at once.
@@ -123,7 +123,7 @@ impl Gnuplex {
             .db
             .get_file_exts()?
             .into_iter()
-            .map(|extension| extension.extension.trim_start_matches('.').to_string())
+            .map(|extension| extension.extension.clone())
             .collect();
 
         let scan_id = Uuid::new_v4().to_string();
@@ -159,7 +159,7 @@ impl Gnuplex {
             .iter()
             .map(|entry| entry.filename.clone())
             .collect();
-        let by_path: HashMap<String, MediaItem> = self
+        let mut by_path: HashMap<String, MediaItem> = self
             .db
             .get_media_items_by_paths(&paths)?
             .into_iter()
@@ -168,25 +168,10 @@ impl Gnuplex {
 
         let ordered: Vec<MediaItem> = playlist
             .into_iter()
-            .map(|entry| {
-                if let Some(item) = by_path.get(&entry.filename) {
-                    let mut item = item.clone();
-                    item.queue_id = Some(entry.id);
-                    item
-                } else {
-                    MediaItem {
-                        id: 0,
-                        created_at: Utc::now(),
-                        updated_at: Utc::now(),
-                        deleted_at: None,
-                        path: entry.filename.clone(),
-                        last_played: String::new(),
-                        temp: true,
-                        media_type: MEDIA_TYPE_URL,
-                        last_scan_uuid: String::new(),
-                        queue_id: Some(entry.id),
-                    }
-                }
+            .filter_map(|entry| {
+                let mut item = by_path.remove(&entry.filename)?;
+                item.queue_id = Some(entry.id);
+                Some(item)
             })
             .collect();
         if ordered.is_empty() {
@@ -229,16 +214,7 @@ impl Gnuplex {
 
     /// Cast a URL to the media player. `temp` controls whether or not it is
     /// added to the library.
-    pub fn cast(
-        &self,
-        url: &str,
-        temp_url: bool,
-        mut play_next: bool,
-        play_last: bool,
-    ) -> Result<()> {
-        if !play_next && !play_last {
-            play_next = true;
-        }
+    pub fn cast(&self, url: &str, temp_url: bool, play_next: bool, play_last: bool) -> Result<()> {
         if temp_url {
             self.play_by_path(url, true, play_next, play_last)
         } else {
@@ -287,7 +263,7 @@ impl Gnuplex {
     }
 
     pub fn take_screenshot(&self) -> Result<Screenshot> {
-        screenshots::take_screenshot(&self.mpv, &self.screenshots_dir, Utc::now())
+        screenshots::take_screenshot(&self.mpv, &self.screenshots_dir, local_now())
     }
 
     pub fn list_recent_screenshots(&self, limit: i64) -> Result<Vec<Screenshot>> {
@@ -351,10 +327,12 @@ fn walk_dir(
                 _ => continue,
             }
         }
-        let extension = path
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .unwrap_or_default()
+        // Go takes everything after the final dot of the full path, even if
+        // there is no dot (in which case the whole path is the "extension").
+        let path_text = path.to_string_lossy();
+        let extension = path_text
+            .rsplit_once('.')
+            .map_or(path_text.as_ref(), |(_, extension)| extension)
             .to_lowercase();
         if !file_extensions.contains(&extension) {
             batch.push(path.to_string_lossy().into_owned())?;
