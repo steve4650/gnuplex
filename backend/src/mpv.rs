@@ -66,6 +66,18 @@ impl Mpv {
         Ok(mpv)
     }
 
+    #[cfg(test)]
+    pub(crate) fn disconnected() -> Arc<Self> {
+        Arc::new(Self {
+            verbose: false,
+            config_dir: PathBuf::new(),
+            conn: Mutex::new(None),
+            process: Mutex::new(None),
+            restart_count: Mutex::new(0),
+            next_request_id: AtomicI64::new(1),
+        })
+    }
+
     fn restart_process(&self) -> Result<()> {
         {
             let mut count = lock(&self.restart_count);

@@ -85,7 +85,7 @@ struct ScreenshotsQuery {
 }
 
 pub fn router(state: SharedState) -> Router {
-    let home = Router::<SharedState>::new()
+    let static_files = Router::<SharedState>::new()
         .fallback_service(
             ServeDir::new(state.gnuplex.static_files()).append_index_html_on_directories(true),
         )
@@ -94,51 +94,47 @@ pub fn router(state: SharedState) -> Router {
         .route("/", get(screenshots_index))
         .fallback_service(ServeDir::new(state.gnuplex.screenshots_dir()))
         .layer(middleware::from_fn(static_content_type));
-
-    Router::new()
-        .route("/", get(root_redirect))
-        .route("/gnuplex", get(root_redirect))
-        .route("/home/", get(home_index))
-        .nest("/home", home)
-        .route("/screenshots/", get(screenshots_index))
-        .nest("/screenshots", screenshots)
-        .route("/api/version", get(api_version))
-        .route("/api/play", post(api_play))
-        .route("/api/pause", post(api_pause))
-        .route("/api/playpause", post(api_playpause))
-        .route("/api/skip", post(api_skip))
-        .route("/api/nowplaying", get(api_now_playing))
-        .route("/api/playmedia", post(api_play_media))
-        .route("/api/cast", post(api_cast))
-        .route("/api/paused", get(api_paused))
-        .route("/api/vol", get(api_get_vol).post(api_set_vol))
+    let api = Router::<SharedState>::new()
+        .route("/version", get(api_version))
+        .route("/play", post(api_play))
+        .route("/pause", post(api_pause))
+        .route("/playpause", post(api_playpause))
+        .route("/skip", post(api_skip))
+        .route("/nowplaying", get(api_now_playing))
+        .route("/playmedia", post(api_play_media))
+        .route("/cast", post(api_cast))
+        .route("/paused", get(api_paused))
+        .route("/vol", get(api_get_vol).post(api_set_vol))
         .route(
-            "/api/mediadirs",
+            "/mediadirs",
             get(api_get_media_dirs).post(api_set_media_dirs),
         )
+        .route("/file_exts", get(api_get_file_exts).post(api_set_file_exts))
+        .route("/pos", get(api_get_pos).post(api_set_pos))
+        .route("/timeremaining", get(api_time_remaining))
+        .route("/last25", get(api_last_25))
+        .route("/mediaitems", get(api_media_items))
+        .route("/scanlib", post(api_scan_lib))
+        .route("/sub", get(api_get_subs).post(api_set_subs))
+        .route("/sub_delay", get(api_get_sub_delay).post(api_set_sub_delay))
+        .route("/sub_seek", post(api_sub_seek))
+        .route("/sub_save", post(api_sub_save))
+        .route("/upgrade", post(api_upgrade))
+        .route("/filter", post(api_filter))
+        .route("/queue_entry", delete(api_delete_queue_entry))
         .route(
-            "/api/file_exts",
-            get(api_get_file_exts).post(api_set_file_exts),
-        )
-        .route("/api/pos", get(api_get_pos).post(api_set_pos))
-        .route("/api/timeremaining", get(api_time_remaining))
-        .route("/api/last25", get(api_last_25))
-        .route("/api/mediaitems", get(api_media_items))
-        .route("/api/scanlib", post(api_scan_lib))
-        .route("/api/sub", get(api_get_subs).post(api_set_subs))
-        .route(
-            "/api/sub_delay",
-            get(api_get_sub_delay).post(api_set_sub_delay),
-        )
-        .route("/api/sub_seek", post(api_sub_seek))
-        .route("/api/sub_save", post(api_sub_save))
-        .route("/api/upgrade", post(api_upgrade))
-        .route("/api/filter", post(api_filter))
-        .route("/api/queue_entry", delete(api_delete_queue_entry))
-        .route(
-            "/api/screenshots",
+            "/screenshots",
             get(api_get_screenshots).post(api_take_screenshot),
         )
+        .fallback(not_found)
+        .method_not_allowed_fallback(not_found);
+
+    Router::new()
+        .route("/gnuplex/", get(gnuplex_index))
+        .nest("/gnuplex", static_files)
+        .route("/gnuplex/screenshots/", get(screenshots_index))
+        .nest("/gnuplex/screenshots", screenshots)
+        .nest("/gnuplex/api", api)
         .fallback(not_found)
         .method_not_allowed_fallback(not_found)
         .layer(middleware::from_fn(redirect_api_trailing_slash))
@@ -196,10 +192,13 @@ fn header_value(headers: &HeaderMap, name: HeaderName) -> &str {
         .unwrap_or_default()
 }
 
-/// Gin redirects `/api/foo/` to `/api/foo`; static paths keep their slash.
+/// Gin redirects `/gnuplex/api/foo/` to `/gnuplex/api/foo`; static paths keep their slash.
 async fn redirect_api_trailing_slash(request: Request, next: Next) -> Response {
     let path = request.uri().path();
-    if path.starts_with("/api/") && path.len() > "/api/".len() && path.ends_with('/') {
+    if path.starts_with("/gnuplex/api/")
+        && path.len() > "/gnuplex/api/".len()
+        && path.ends_with('/')
+    {
         let trimmed = path.trim_end_matches('/');
         let location = match request.uri().query() {
             Some(query) => format!("{trimmed}?{query}"),
@@ -322,16 +321,12 @@ fn redirect(location: &str) -> Response {
     );
     let mut response = html_response(StatusCode::MOVED_PERMANENTLY, body);
     let location =
-        HeaderValue::from_str(location).unwrap_or_else(|_| HeaderValue::from_static("/home"));
+        HeaderValue::from_str(location).unwrap_or_else(|_| HeaderValue::from_static("/gnuplex"));
     response.headers_mut().insert(header::LOCATION, location);
     response
 }
 
-async fn root_redirect() -> Response {
-    redirect("/home")
-}
-
-async fn home_index(State(state): State<SharedState>) -> AppResult<Response> {
+async fn gnuplex_index(State(state): State<SharedState>) -> AppResult<Response> {
     let bytes = tokio::fs::read(state.gnuplex.static_files().join("index.html")).await?;
     Ok(response(
         StatusCode::OK,
@@ -654,23 +649,157 @@ async fn api_take_screenshot(State(state): State<SharedState>) -> AppResult<Json
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::Db;
+    use tempfile::TempDir;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+
+    struct TestServer {
+        _temp: TempDir,
+        addr: std::net::SocketAddr,
+        shutdown: watch::Sender<bool>,
+    }
+
+    impl Drop for TestServer {
+        fn drop(&mut self) {
+            let _ = self.shutdown.send(true);
+        }
+    }
+
+    async fn spawn_test_server() -> TestServer {
+        let temp = TempDir::new().unwrap();
+        let static_dir = temp.path().join("static");
+        let screenshots_dir = static_dir.join("screenshots");
+        std::fs::create_dir_all(&screenshots_dir).unwrap();
+        std::fs::write(static_dir.join("index.html"), "<html>gnuplex</html>").unwrap();
+        std::fs::write(static_dir.join("app.txt"), "hello").unwrap();
+        std::fs::write(screenshots_dir.join("shot.png"), b"pngdata").unwrap();
+
+        let db = Db::init(temp.path().join("db.sqlite3")).unwrap();
+        let gnuplex = Arc::new(Gnuplex::new(
+            db,
+            Mpv::disconnected(),
+            screenshots_dir,
+            static_dir,
+            std::path::PathBuf::from("gnuplex"),
+        ));
+        let (shutdown, mut shutdown_rx) = watch::channel(false);
+        let state = Arc::new(AppState {
+            gnuplex,
+            shutdown: shutdown.clone(),
+        });
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, router(state))
+                .with_graceful_shutdown(async move {
+                    while !*shutdown_rx.borrow() {
+                        if shutdown_rx.changed().await.is_err() {
+                            break;
+                        }
+                    }
+                })
+                .await;
+        });
+
+        TestServer {
+            _temp: temp,
+            addr,
+            shutdown,
+        }
+    }
+
+    async fn get_path(addr: std::net::SocketAddr, path: &str) -> (u16, String, String) {
+        let mut stream = TcpStream::connect(addr).await.unwrap();
+        let req = format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
+        stream.write_all(req.as_bytes()).await.unwrap();
+        let mut raw = Vec::new();
+        stream.read_to_end(&mut raw).await.unwrap();
+        let text = String::from_utf8_lossy(&raw).into_owned();
+        let (head, body) = text.split_once("\r\n\r\n").unwrap();
+        let status = head
+            .lines()
+            .next()
+            .unwrap()
+            .split_whitespace()
+            .nth(1)
+            .unwrap()
+            .parse::<u16>()
+            .unwrap();
+        (status, head.to_lowercase(), body.to_string())
+    }
 
     #[test]
     fn nested_static_services_do_not_conflict() {
         let _router: Router = Router::new()
-            .route("/", get(root_redirect))
-            .route("/gnuplex", get(root_redirect))
             .nest(
-                "/home",
+                "/gnuplex",
                 Router::new().fallback_service(
                     ServeDir::new("static").append_index_html_on_directories(true),
                 ),
             )
             .nest(
-                "/screenshots",
+                "/gnuplex/screenshots",
                 Router::new()
                     .route("/", get(|| async { "" }))
                     .fallback_service(ServeDir::new("static")),
+            )
+            .nest(
+                "/gnuplex/api",
+                Router::new().route("/version", get(|| async { "" })),
             );
+    }
+
+    #[tokio::test]
+    async fn routes_require_gnuplex_prefix_and_drop_home_redirect() {
+        let server = spawn_test_server().await;
+
+        for unprefixed in ["/", "/home", "/home/", "/api/version", "/screenshots/"] {
+            let (status, _, body) = get_path(server.addr, unprefixed).await;
+            assert_eq!(status, 404, "expected 404 for {unprefixed}");
+            assert_eq!(
+                body, "404 page not found",
+                "unexpected body for {unprefixed}"
+            );
+        }
+
+        for index_path in ["/gnuplex", "/gnuplex/"] {
+            let (status, headers, body) = get_path(server.addr, index_path).await;
+            assert_eq!(status, 200, "expected 200 for {index_path}");
+            assert!(headers.contains("content-type: text/html; charset=utf-8"));
+            assert_eq!(body, "<html>gnuplex</html>");
+        }
+
+        let (status, headers, body) = get_path(server.addr, "/gnuplex/app.txt").await;
+        assert_eq!(status, 200);
+        assert!(headers.contains("content-type: text/plain; charset=utf-8"));
+        assert_eq!(body, "hello");
+
+        for shots_path in ["/gnuplex/screenshots", "/gnuplex/screenshots/"] {
+            let (status, _, body) = get_path(server.addr, shots_path).await;
+            assert_eq!(status, 200, "expected 200 for {shots_path}");
+            assert!(body.contains("shot.png"));
+        }
+
+        let (status, _, body) = get_path(server.addr, "/gnuplex/screenshots/shot.png").await;
+        assert_eq!(status, 200);
+        assert_eq!(body, "pngdata");
+
+        let (status, _, body) = get_path(server.addr, "/gnuplex/api/version").await;
+        assert_eq!(status, 200);
+        assert!(body.contains("version"));
+
+        let (status, headers, _) = get_path(server.addr, "/gnuplex/api/version/?foo=1").await;
+        assert_eq!(status, 301);
+        assert!(headers.contains("location: /gnuplex/api/version?foo=1"));
+
+        let (status, _, body) = get_path(server.addr, "/gnuplex/api/screenshots").await;
+        assert_eq!(status, 200);
+        assert!(body.contains("/gnuplex/screenshots/shot.png"));
+
+        let (status, _, body) = get_path(server.addr, "/gnuplex/api/unknown").await;
+        assert_eq!(status, 404);
+        assert_eq!(body, "404 page not found");
     }
 }

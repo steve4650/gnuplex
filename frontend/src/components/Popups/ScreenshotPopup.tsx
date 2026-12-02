@@ -46,7 +46,7 @@ function ScreenshotPopup(props: { visible: boolean; closeHook: () => void }) {
         </div>
         <div className="flex flex-row flex-wrap gap-2">
           <a
-            href="/screenshots/"
+            href="/gnuplex/screenshots/"
             target="_blank"
             rel="noreferrer"
             className="btn-standard px-3 py-2 text-center"

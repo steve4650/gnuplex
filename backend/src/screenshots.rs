@@ -25,7 +25,7 @@ pub fn build_screenshot_filename(filename: &str, now: &DateTime<FixedOffset>) ->
 
 /// Build the URL clients use to fetch a screenshot.
 pub fn screenshot_url(name: &str) -> String {
-    format!("/screenshots/{}", escape_path_segment(name))
+    format!("/gnuplex/screenshots/{}", escape_path_segment(name))
 }
 
 pub fn take_screenshot(
@@ -105,6 +105,14 @@ mod tests {
         assert_eq!(
             build_screenshot_filename("/media/movies/Alien (1979).mkv", &now),
             "2026-03-29-14:05:06._media_movies_Alien (1979).mkv.png"
+        );
+    }
+
+    #[test]
+    fn screenshot_url_uses_gnuplex_prefix() {
+        assert_eq!(
+            screenshot_url("shot 1.png"),
+            "/gnuplex/screenshots/shot%201.png"
         );
     }
 }
