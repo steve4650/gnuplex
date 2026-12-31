@@ -145,7 +145,13 @@ function App() {
     <>
       {mobile ? (
         <>
-          <audio ref={dummyAudio} src="loop.ogg" autoPlay loop style={{ display: "none" }} />
+          <audio
+            ref={dummyAudio}
+            src={`${import.meta.env.BASE_URL}loop.ogg`}
+            autoPlay
+            loop
+            style={{ display: "none" }}
+          />
         </>
       ) : null}
       <div

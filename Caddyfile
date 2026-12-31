@@ -1,9 +1,9 @@
 http://localhost:50000 {
-	handle /api/* {
+	handle /gnuplex/api/* {
 		reverse_proxy localhost:40000
 	}
 
-	handle /screenshots* {
+	handle /gnuplex/screenshots* {
 		reverse_proxy localhost:40000
 	}
 

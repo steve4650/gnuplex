@@ -5,7 +5,7 @@ import { defineConfig } from "vite";
 // https://vitejs.dev/config/
 export default defineConfig({
   plugins: [react(), tailwindcss()],
-  base: "/home/",
+  base: "/gnuplex/",
   server: {
     port: 5173,
     strictPort: true,

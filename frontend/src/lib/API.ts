@@ -38,6 +38,7 @@ interface Version {
   source_hash: string;
 }
 
+const API_BASE = "/gnuplex/api";
 const headers = { "Content-Type": "application/json" };
 const post = { method: "POST" };
 const json = (res: Response) => res.json();
@@ -50,35 +51,35 @@ const emptyOk = async (res: Response) => {
 
 class API {
   public static async play() {
-    return await fetch("/api/play", post);
+    return await fetch(`${API_BASE}/play`, post);
   }
 
   public static async pause() {
-    return await fetch("/api/pause", post);
+    return await fetch(`${API_BASE}/pause`, post);
   }
 
   public static async playpause() {
-    return await fetch("/api/playpause", post);
+    return await fetch(`${API_BASE}/playpause`, post);
   }
 
   public static async skip() {
-    return await fetch("/api/skip", post);
+    return await fetch(`${API_BASE}/skip`, post);
   }
 
   public static async getPos(): Promise<number> {
-    return await fetch("/api/pos").then(json);
+    return await fetch(`${API_BASE}/pos`).then(json);
   }
 
   public static async getTimeRemaining(): Promise<number> {
-    return await fetch("/api/timeremaining").then(json);
+    return await fetch(`${API_BASE}/timeremaining`).then(json);
   }
 
   public static async getVersion(): Promise<Version> {
-    return await fetch("/api/version").then(json);
+    return await fetch(`${API_BASE}/version`).then(json);
   }
 
   public static async setPos(pos: number) {
-    return await fetch("/api/pos", {
+    return await fetch(`${API_BASE}/pos`, {
       ...post,
       headers,
       body: JSON.stringify({ pos }),
@@ -86,15 +87,15 @@ class API {
   }
 
   public static async getPaused(): Promise<boolean> {
-    return await fetch("/api/paused").then(json);
+    return await fetch(`${API_BASE}/paused`).then(json);
   }
 
   public static async getVol(): Promise<number> {
-    return await fetch("/api/vol").then(json);
+    return await fetch(`${API_BASE}/vol`).then(json);
   }
 
   public static async setVol(vol: number) {
-    return await fetch("/api/vol", {
+    return await fetch(`${API_BASE}/vol`, {
       ...post,
       headers,
       body: JSON.stringify({ vol }),
@@ -102,11 +103,11 @@ class API {
   }
 
   public static async getNowPlaying(): Promise<MediaItem[] | null> {
-    return await fetch("/api/nowplaying").then(json);
+    return await fetch(`${API_BASE}/nowplaying`).then(json);
   }
 
   public static async playMedia(mediaItem: MediaItem, play_next: boolean, play_last: boolean) {
-    return await fetch("/api/playmedia", {
+    return await fetch(`${API_BASE}/playmedia`, {
       ...post,
       headers,
       body: JSON.stringify({ id: mediaItem.ID, play_next, play_last }),
@@ -114,7 +115,7 @@ class API {
   }
 
   public static async cast(url: string, temp: boolean) {
-    return await fetch("/api/cast", {
+    return await fetch(`${API_BASE}/cast`, {
       ...post,
       headers,
       body: JSON.stringify({ url, temp }),
@@ -122,11 +123,11 @@ class API {
   }
 
   public static async getMediadirs(): Promise<MediaDir[]> {
-    return await fetch("/api/mediadirs").then(json);
+    return await fetch(`${API_BASE}/mediadirs`).then(json);
   }
 
   public static async setMediadirs(mediadirs: string[]) {
-    return await fetch("/api/mediadirs", {
+    return await fetch(`${API_BASE}/mediadirs`, {
       ...post,
       headers,
       body: JSON.stringify(mediadirs),
@@ -134,7 +135,7 @@ class API {
   }
 
   public static async getFileExts() {
-    return await fetch("/api/file_exts")
+    return await fetch(`${API_BASE}/file_exts`)
       .then(json)
       .then((data: FileExtension[]) => {
         return data.sort((a, b) =>
@@ -144,7 +145,7 @@ class API {
   }
 
   public static async setFileExts(file_exts: string[]) {
-    return await fetch("/api/file_exts", {
+    return await fetch(`${API_BASE}/file_exts`, {
       ...post,
       headers,
       body: JSON.stringify(file_exts),
@@ -157,25 +158,25 @@ class API {
   ): Promise<MediaItemRes> {
     const param = search || "";
     return await fetch(
-      `/api/mediaitems?search=${encodeURIComponent(param)}&offset=${encodeURIComponent(paginationOffset)}`,
+      `${API_BASE}/mediaitems?search=${encodeURIComponent(param)}&offset=${encodeURIComponent(paginationOffset)}`,
     ).then(json);
   }
 
   public static async scanLib() {
-    return await fetch("/api/scanlib", post);
+    return await fetch(`${API_BASE}/scanlib`, post);
   }
 
   public static async getLast25Played(): Promise<MediaItem[]> {
-    return await fetch("/api/last25").then(json);
+    return await fetch(`${API_BASE}/last25`).then(json);
   }
 
   public static async getSubTracks(): Promise<SubTrack[] | null> {
-    return await fetch("/api/sub").then(json);
+    return await fetch(`${API_BASE}/sub`).then(json);
   }
 
   public static async setSubTrack(id: number) {
     const body = id === -1 ? { visible: false } : { visible: true, id };
-    return await fetch("/api/sub", {
+    return await fetch(`${API_BASE}/sub`, {
       ...post,
       headers,
       body: JSON.stringify(body),
@@ -183,11 +184,11 @@ class API {
   }
 
   public static async getSubDelay(): Promise<number> {
-    return await fetch("/api/sub_delay").then(json);
+    return await fetch(`${API_BASE}/sub_delay`).then(json);
   }
 
   public static async setSubDelay(delay: number) {
-    return await fetch("/api/sub_delay", {
+    return await fetch(`${API_BASE}/sub_delay`, {
       ...post,
       headers,
       body: JSON.stringify({ delay }),
@@ -195,11 +196,11 @@ class API {
   }
 
   public static async saveSubDelay() {
-    return await fetch("/api/sub_save", post);
+    return await fetch(`${API_BASE}/sub_save`, post);
   }
 
   public static async setFilter(filter: string) {
-    return await fetch("/api/filter", {
+    return await fetch(`${API_BASE}/filter`, {
       ...post,
       headers,
       body: JSON.stringify({ filter }),
@@ -207,7 +208,7 @@ class API {
   }
 
   public static async deleteQueueEntry(queue_index: number) {
-    return await fetch("/api/queue_entry", {
+    return await fetch(`${API_BASE}/queue_entry`, {
       method: "DELETE",
       headers,
       body: JSON.stringify(queue_index),
@@ -215,11 +216,11 @@ class API {
   }
 
   public static async getRecentScreenshots(limit = 10): Promise<Screenshot[]> {
-    return await fetch(`/api/screenshots?limit=${encodeURIComponent(limit)}`).then(json);
+    return await fetch(`${API_BASE}/screenshots?limit=${encodeURIComponent(limit)}`).then(json);
   }
 
   public static async takeScreenshot(): Promise<Screenshot> {
-    return await fetch("/api/screenshots", post).then(json);
+    return await fetch(`${API_BASE}/screenshots`, post).then(json);
   }
 }
 
