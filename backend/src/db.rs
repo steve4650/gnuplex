@@ -300,11 +300,10 @@ CREATE INDEX IF NOT EXISTS `idx_file_extensions_deleted_at` ON `file_extensions`
                 values.push(Value::Integer(MEDIA_TYPE_FILE));
                 values.push(Value::Text(last_scan_uuid.to_string()));
             }
-            // GORM's UpdateAll refreshs every column from the new row.
             sql.push_str(
                 " ON CONFLICT (path) DO UPDATE SET \
-                 created_at = excluded.created_at, updated_at = excluded.updated_at, \
-                 deleted_at = NULL, last_played = '', temp = 0, type = excluded.type, \
+                 updated_at = excluded.updated_at, \
+                 deleted_at = NULL, temp = 0, type = excluded.type, \
                  last_scan_uuid = excluded.last_scan_uuid",
             );
             tx.execute(&sql, params_from_iter(values))?;
@@ -496,6 +495,29 @@ mod tests {
         let items = db.get_media_items("", 0).unwrap().0;
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].path, "/a.mkv");
+    }
+
+    #[test]
+    fn rescan_preserves_last_played_and_created_at() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::init(dir.path().join("test.db")).unwrap();
+        db.add_media_item_file_batch(&["/a.mkv".to_string()], "scan-1")
+            .unwrap();
+        let item = db.get_media_item_by_path("/a.mkv").unwrap().unwrap();
+        db.update_last_played(item.id).unwrap();
+
+        let before = db.get_media_item_by_path("/a.mkv").unwrap().unwrap();
+        assert!(!before.last_played.is_empty());
+        assert_eq!(db.get_last_25_played().unwrap().len(), 1);
+
+        db.add_media_item_file_batch(&["/a.mkv".to_string()], "scan-2")
+            .unwrap();
+
+        let after = db.get_media_item_by_path("/a.mkv").unwrap().unwrap();
+        assert_eq!(after.last_played, before.last_played);
+        assert_eq!(after.created_at, before.created_at);
+        assert_eq!(after.last_scan_uuid, "scan-2");
+        assert_eq!(db.get_last_25_played().unwrap().len(), 1);
     }
 
     #[test]
