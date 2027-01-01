@@ -8,7 +8,10 @@ name: Update release-linux-glibc-x86_64 on version change
 #      - "backend/consts/version.go"
 
 jobs:
+  checks:
+    uses: ./.github/workflows/test-branch.yml
   update-release-linux-glibc-x86_64:
+    needs: checks
     runs-on: ubuntu-latest
     steps:
       - name: Checkout main
